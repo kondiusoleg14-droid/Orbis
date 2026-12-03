@@ -6,14 +6,6 @@ plugins {
 android {
     namespace = "app.orbis"
     compileSdk = 34
-    signingConfigs {
-        create("orbis") {
-            storeFile = file("orbis.jks")
-            storePassword = "orbis123"
-            keyAlias = "orbis"
-            keyPassword = "orbis123"
-        }
-    }
     defaultConfig {
         applicationId = "app.orbis"
         minSdk = 26
@@ -24,7 +16,6 @@ android {
     buildTypes {
         debug {
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("orbis")
         }
     }
     compileOptions {
