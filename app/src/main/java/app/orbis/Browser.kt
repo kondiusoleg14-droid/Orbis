@@ -3,6 +3,8 @@ package app.orbis
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -16,26 +18,43 @@ import java.net.URLEncoder
 private const val DESKTOP_UA =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-class Tab(val id: Int, startUrl: String) {
-    var url by mutableStateOf(startUrl)
+class Tab(val id: Int, startUrl: String?) {
+    var isHome by mutableStateOf(startUrl == null)   // true = показываем стартовую страницу Orbis
+    var initialUrl: String = startUrl ?: ""
+    var url by mutableStateOf(startUrl ?: "")
     var title by mutableStateOf("Новая вкладка")
     var progress by mutableStateOf(0)
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     var webView: WebView? = null
-    val initialUrl = startUrl
 }
 
-/** Превращает ввод в адрес: ссылка как есть, "site.com" -> https://site.com, иначе поиск. */
+/** Ссылка как есть, "site.com" -> https://site.com, иначе поиск. */
 fun toUrl(input: String): String {
     val s = input.trim()
-    if (s.isEmpty()) return Prefs.home
+    if (s.isEmpty()) return "https://www.google.com"
     if (s.contains("://")) return s
     if (!s.contains(' ') && s.contains('.')) return "https://$s"
     return Prefs.searchUrl + URLEncoder.encode(s, "UTF-8")
 }
 
-/** Применяет текущие настройки к WebView (вызывается и при создании, и при изменении настроек). */
+fun hostOf(url: String): String =
+    try { Uri.parse(url).host?.removePrefix("www.") ?: url } catch (e: Exception) { url }
+
+/** Открывает адрес или поисковый запрос во вкладке. */
+fun navigate(tab: Tab, input: String) {
+    val url = toUrl(input)
+    tab.isHome = false
+    tab.url = url
+    val w = tab.webView
+    if (w == null) tab.initialUrl = url else w.loadUrl(url)
+}
+
+fun goHome(tab: Tab) {
+    val h = Prefs.home.trim()
+    if (h.isEmpty()) tab.isHome = true else navigate(tab, h)
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 fun applyPrefs(w: WebView, defaultUa: String) {
     val s = w.settings
@@ -79,5 +98,11 @@ fun createWebView(ctx: Context, tab: Tab, defaultUa: String): WebView {
     }
     tab.webView = w
     w.loadUrl(tab.initialUrl)
+    return w
+}
+
+fun detachWebView(tab: Tab): WebView? {
+    val w = tab.webView
+    (w?.parent as? ViewGroup)?.removeView(w)
     return w
 }

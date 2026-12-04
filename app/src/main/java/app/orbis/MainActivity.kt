@@ -1,31 +1,36 @@
 package app.orbis
 
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -38,18 +43,20 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateList
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -73,12 +80,20 @@ fun OrbisTheme(content: @Composable () -> Unit) {
         else -> true
     }
     val accent = Color(Prefs.accent)
-    val scheme = if (!dark) lightColorScheme(primary = accent)
-    else darkColorScheme(
-        primary = accent,
-        background = if (Prefs.theme == "amoled") Color.Black else Color(0xFF0E0E14),
-        surface = if (Prefs.theme == "amoled") Color.Black else Color(0xFF181822),
-    )
+    val scheme = if (!dark) {
+        lightColorScheme(
+            primary = accent, background = Color(0xFFF6F5FB), surface = Color.White,
+            onBackground = Color(0xFF15141C), onSurface = Color(0xFF15141C),
+        )
+    } else {
+        val amoled = Prefs.theme == "amoled"
+        darkColorScheme(
+            primary = accent,
+            background = if (amoled) Color.Black else Color(0xFF0E0E14),
+            surface = if (amoled) Color(0xFF121216) else Color(0xFF1A1A24),
+            onBackground = Color(0xFFEDEBFA), onSurface = Color(0xFFEDEBFA),
+        )
+    }
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
@@ -87,22 +102,24 @@ fun OrbisApp(startUrl: String?) {
     OrbisTheme {
         val ctx = LocalContext.current
         val defaultUa = remember { WebSettings.getDefaultUserAgent(ctx) }
-        val tabs = remember { mutableStateListOf<Tab>() }
-        var nextId by remember { mutableIntStateOf(1) }
+        val tabs = remember { mutableStateListOf(Tab(1, startUrl)) }
+        var nextId by remember { mutableIntStateOf(2) }
         var cur by remember { mutableIntStateOf(0) }
         var screen by remember { mutableStateOf("web") } // web | tabs | settings
+        var menuOpen by remember { mutableStateOf(false) }
+        var addDialog by remember { mutableStateOf(false) }
 
-        fun openTab(url: String) {
+        fun openTab(url: String?) {
             tabs.add(Tab(nextId++, url))
             cur = tabs.lastIndex
             screen = "web"
         }
-        if (tabs.isEmpty()) openTab(startUrl ?: Prefs.home)
 
         fun closeTab(i: Int) {
             tabs[i].webView?.destroy()
             tabs.removeAt(i)
-            if (tabs.isEmpty()) openTab(Prefs.home)
+            if (tabs.isEmpty()) tabs.add(Tab(nextId++, null))
+            if (i < cur) cur -= 1
             cur = cur.coerceIn(0, tabs.lastIndex)
         }
 
@@ -110,185 +127,428 @@ fun OrbisApp(startUrl: String?) {
 
         BackHandler {
             when {
+                menuOpen -> menuOpen = false
                 screen != "web" -> screen = "web"
-                tab.webView?.canGoBack() == true -> tab.webView?.goBack()
+                !tab.isHome -> {
+                    if (tab.webView?.canGoBack() == true) tab.webView?.goBack() else tab.isHome = true
+                }
                 tabs.size > 1 -> closeTab(cur)
                 else -> (ctx as? ComponentActivity)?.finish()
             }
         }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            when (screen) {
-                "tabs" -> TabsScreen(
-                    tabs, cur,
-                    onPick = { cur = it; screen = "web" },
-                    onClose = { closeTab(it) },
-                    onNew = { openTab(Prefs.home) },
-                    onDone = { screen = "web" },
-                )
-                "settings" -> SettingsScreen(onDone = { screen = "web" })
-                else -> Column(Modifier.fillMaxSize()) {
-                    if (!Prefs.barBottom) TopBar(tab, tabs.size, { screen = "tabs" }, { screen = "settings" })
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        androidx.compose.runtime.key(tab.id) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { c -> tab.webView ?: createWebView(c, tab, defaultUa) },
-                                update = { applyPrefs(it, defaultUa) },
-                            )
-                        }
-                        if (tab.progress in 1..99) {
-                            LinearProgressIndicator(
-                                progress = { tab.progress / 100f },
-                                modifier = Modifier.fillMaxWidth().height(3.dp),
-                            )
-                        }
-                    }
-                    if (Prefs.barBottom) TopBar(tab, tabs.size, { screen = "tabs" }, { screen = "settings" })
+            Box(Modifier.fillMaxSize()) {
+                when (screen) {
+                    "tabs" -> TabsScreen(
+                        tabs = tabs, cur = cur,
+                        onPick = { cur = it; screen = "web" },
+                        onClose = { closeTab(it) },
+                        onNew = { openTab(null) },
+                        onDone = { screen = "web" },
+                    )
+                    "settings" -> SettingsScreen(
+                        onDone = { screen = "web" },
+                        onAddShortcut = { addDialog = true },
+                    )
+                    else -> BrowserScreen(
+                        tab = tab, tabCount = tabs.size, defaultUa = defaultUa,
+                        onTabs = { screen = "tabs" },
+                        onMenu = { menuOpen = true },
+                        onSettings = { screen = "settings" },
+                        onAdd = { addDialog = true },
+                    )
                 }
+                if (menuOpen) {
+                    MenuSheet(
+                        tab = tab, canClose = tabs.size > 1,
+                        onClose = { menuOpen = false },
+                        onNewTab = { openTab(null) },
+                        onCloseTab = { closeTab(cur) },
+                        onSettings = { screen = "settings" },
+                    )
+                }
+                if (addDialog) AddShortcutDialog(onDismiss = { addDialog = false })
             }
         }
     }
 }
 
 @Composable
-fun TopBar(tab: Tab, tabCount: Int, onTabs: () -> Unit, onSettings: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-        var text by remember(tab.id, tab.url) { mutableStateOf(tab.url) }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { tab.webView?.loadUrl(toUrl(text)) }),
-            )
-            TextButton(onClick = onTabs) { Text("▢ $tabCount") }
-            TextButton(onClick = onSettings) { Text("⋮", fontSize = 20.sp) }
+fun BrowserScreen(
+    tab: Tab, tabCount: Int, defaultUa: String,
+    onTabs: () -> Unit, onMenu: () -> Unit, onSettings: () -> Unit, onAdd: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (!tab.isHome && !Prefs.barBottom) AddressPill(tab)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (tab.isHome) {
+                StartPage(
+                    onSearch = { navigate(tab, it) },
+                    onOpen = { navigate(tab, it) },
+                    onSettings = onSettings,
+                    onAdd = onAdd,
+                )
+            } else {
+                key(tab.id) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { c ->
+                            val old = tab.webView
+                            (old?.parent as? ViewGroup)?.removeView(old)
+                            tab.webView ?: createWebView(c, tab, defaultUa)
+                        },
+                        update = { applyPrefs(it, defaultUa) },
+                    )
+                }
+                if (tab.progress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { tab.progress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(3.dp),
+                    )
+                }
+            }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
+        if (!tab.isHome && Prefs.barBottom) AddressPill(tab)
+        NavBar(tab, tabCount, onTabs, onMenu)
+    }
+}
+
+@Composable
+fun AddressPill(tab: Tab) {
+    val c = MaterialTheme.colorScheme
+    var text by remember(tab.id, tab.url) { mutableStateOf(tab.url) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(26.dp)).background(c.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbisIcon("search", c.onSurface.copy(alpha = 0.6f), Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        BasicTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            textStyle = TextStyle(color = c.onSurface, fontSize = 15.sp),
+            cursorBrush = SolidColor(c.primary),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { navigate(tab, text) }),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+fun NavBar(tab: Tab, tabCount: Int, onTabs: () -> Unit, onMenu: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val canBack = !tab.isHome
+    val canForward = if (tab.isHome) tab.webView != null else tab.canForward
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(c.surface)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NavButton(canBack, {
+            if (tab.webView?.canGoBack() == true) tab.webView?.goBack() else tab.isHome = true
+        }) { OrbisIcon("back", if (canBack) c.onSurface else c.onSurface.copy(alpha = 0.3f), Modifier.size(26.dp)) }
+
+        NavButton(canForward, {
+            if (tab.isHome) tab.isHome = false else tab.webView?.goForward()
+        }) { OrbisIcon("forward", if (canForward) c.onSurface else c.onSurface.copy(alpha = 0.3f), Modifier.size(26.dp)) }
+
+        NavButton(true, { goHome(tab) }) { OrbisIcon("home", c.onSurface, Modifier.size(26.dp)) }
+
+        NavButton(true, onTabs) {
+            Box(
+                Modifier.size(26.dp).border(2.dp, c.onSurface, RoundedCornerShape(7.dp)),
+                contentAlignment = Alignment.Center,
+            ) { Text(tabCount.toString(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.onSurface) }
+        }
+
+        NavButton(true, onMenu) { OrbisIcon("menu", c.onSurface, Modifier.size(26.dp)) }
+    }
+}
+
+@Composable
+private fun NavButton(enabled: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+fun MenuSheet(
+    tab: Tab, canClose: Boolean,
+    onClose: () -> Unit, onNewTab: () -> Unit, onCloseTab: () -> Unit, onSettings: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val scrimSource = remember { MutableInteractionSource() }
+    val panelSource = remember { MutableInteractionSource() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
+            .clickable(interactionSource = scrimSource, indication = null) { onClose() },
+    ) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(c.surface)
+                .clickable(interactionSource = panelSource, indication = null) { }
+                .padding(vertical = 12.dp),
         ) {
-            TextButton(onClick = { tab.webView?.goBack() }, enabled = tab.canBack) { Text("‹", fontSize = 22.sp) }
-            TextButton(onClick = { tab.webView?.goForward() }, enabled = tab.canForward) { Text("›", fontSize = 22.sp) }
-            TextButton(onClick = { tab.webView?.reload() }) { Text("⟳", fontSize = 20.sp) }
-            TextButton(onClick = { tab.webView?.loadUrl(Prefs.home) }) { Text("⌂", fontSize = 20.sp) }
+            MenuItem("Новая вкладка") { onClose(); onNewTab() }
+            if (!tab.isHome) MenuItem("Обновить страницу") { onClose(); tab.webView?.reload() }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Версия для ПК", fontSize = 16.sp, color = c.onSurface)
+                Switch(checked = Prefs.desktopMode, onCheckedChange = { Prefs.desktopMode = it; Prefs.save() })
+            }
+            MenuItem("Настройки") { onClose(); onSettings() }
+            if (canClose) MenuItem("Закрыть вкладку") { onClose(); onCloseTab() }
         }
     }
+}
+
+@Composable
+private fun MenuItem(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 24.dp, vertical = 16.dp),
+    ) { Text(label, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface) }
+}
+
+@Composable
+fun Pill(label: String, filled: Boolean, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Box(
+        Modifier.clip(RoundedCornerShape(16.dp))
+            .background(if (filled) c.primary else c.onSurface.copy(alpha = 0.08f))
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) { Text(label, fontSize = 14.sp, color = if (filled) Color.White else c.onBackground) }
 }
 
 @Composable
 fun TabsScreen(
-    tabs: SnapshotStateList<Tab>, cur: Int,
+    tabs: List<Tab>, cur: Int,
     onPick: (Int) -> Unit, onClose: (Int) -> Unit, onNew: () -> Unit, onDone: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Вкладки (${tabs.size})", fontSize = 20.sp, color = MaterialTheme.colorScheme.onBackground)
-            Row {
-                Button(onClick = onNew) { Text("+ Новая") }
-                TextButton(onClick = onDone) { Text("Готово") }
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Вкладки · ${tabs.size}", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Pill("+ Новая", true) { onNew() }
+                Spacer(Modifier.width(8.dp))
+                Pill("Готово", false) { onDone() }
             }
         }
-        LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
-            items(tabs.size) { i ->
-                val t = tabs[i]
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            tabs.forEachIndexed { i, t ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (i == cur) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (i == cur) c.primary.copy(alpha = 0.22f) else c.surface)
                         .clickable { onPick(i) }
-                        .padding(14.dp),
+                        .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(t.title, maxLines = 1, color = MaterialTheme.colorScheme.onSurface)
-                        Text(t.url, maxLines = 1, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        Text(if (t.isHome) "Новая вкладка" else t.title, maxLines = 1, color = c.onSurface, fontSize = 15.sp)
+                        Text(
+                            if (t.isHome) "Стартовая страница" else hostOf(t.url),
+                            maxLines = 1, fontSize = 12.sp, color = c.onSurface.copy(alpha = 0.55f),
+                        )
                     }
-                    TextButton(onClick = { onClose(i) }) { Text("✕") }
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).clickable { onClose(i) },
+                        contentAlignment = Alignment.Center,
+                    ) { OrbisIcon("close", c.onSurface.copy(alpha = 0.7f), Modifier.size(18.dp)) }
                 }
             }
         }
     }
 }
 
-private val ACCENTS = listOf(0xFF7C5CFF, 0xFFFF5C8A, 0xFF2ED1A3, 0xFFFFB02E, 0xFF3D9BFF, 0xFFFF6B3D)
+private val ACCENTS = listOf(0xFF9B7BFF, 0xFFFF6B9A, 0xFF2ED1A3, 0xFFFFB02E, 0xFF3D9BFF, 0xFFFF6B3D)
 private val ENGINES = listOf(
-    "DuckDuckGo" to "https://duckduckgo.com/?q=",
     "Google" to "https://www.google.com/search?q=",
     "Яндекс" to "https://yandex.ru/search/?text=",
     "Bing" to "https://www.bing.com/search?q=",
+    "Brave" to "https://search.brave.com/search?q=",
 )
 private val THEMES = listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная", "amoled" to "AMOLED")
 
 @Composable
-fun SettingsScreen(onDone: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Настройки", fontSize = 22.sp, color = MaterialTheme.colorScheme.onBackground)
-            TextButton(onClick = onDone) { Text("Готово") }
+fun SettingsScreen(onDone: () -> Unit, onAddShortcut: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable { onDone() },
+                contentAlignment = Alignment.Center,
+            ) { OrbisIcon("back", c.onBackground, Modifier.size(24.dp)) }
+            Spacer(Modifier.width(8.dp))
+            Text("Настройки", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         }
-        Section("Тема")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            THEMES.forEach { (k, label) ->
-                FilterChip(selected = Prefs.theme == k, onClick = { Prefs.theme = k; Prefs.save() }, label = { Text(label, fontSize = 12.sp) })
+
+        SettingsCard("Оформление") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                THEMES.forEach { (k, label) ->
+                    OChip(label, Prefs.theme == k) { Prefs.theme = k; Prefs.save() }
+                }
             }
-        }
-        Section("Акцентный цвет")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ACCENTS.forEach { c ->
-                Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(Color(c))
-                        .clickable { Prefs.accent = c.toInt(); Prefs.save() },
-                )
+            Spacer(Modifier.height(14.dp))
+            Text("Акцентный цвет", fontSize = 13.sp, color = c.onSurface.copy(alpha = 0.6f))
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ACCENTS.forEach { col ->
+                    val selected = Prefs.accent == col.toInt()
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(Color(col))
+                            .border(3.dp, if (selected) c.onSurface else Color.Transparent, CircleShape)
+                            .clickable { Prefs.accent = col.toInt(); Prefs.save() },
+                    )
+                }
             }
+            Spacer(Modifier.height(10.dp))
+            ToggleRow("Адресная строка внизу", Prefs.barBottom) { Prefs.barBottom = it; Prefs.save() }
         }
-        Section("Панель")
-        Toggle("Адресная строка снизу", Prefs.barBottom) { Prefs.barBottom = it; Prefs.save() }
-        Section("Поисковик")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ENGINES.forEach { (name, url) ->
-                FilterChip(selected = Prefs.searchUrl == url, onClick = { Prefs.searchUrl = url; Prefs.save() }, label = { Text(name, fontSize = 12.sp) })
+
+        SettingsCard("Поиск") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ENGINES.forEach { (name, url) ->
+                    OChip(name, Prefs.searchUrl == url) { Prefs.searchUrl = url; Prefs.save() }
+                }
             }
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = Prefs.searchUrl,
+                onValueChange = { Prefs.searchUrl = it; Prefs.save() },
+                label = { Text("Свой поисковик (адрес с запросом в конце)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        Section("Домашняя страница")
-        OutlinedTextField(
-            value = Prefs.home,
-            onValueChange = { Prefs.home = it; Prefs.save() },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Section("Сайты")
-        Toggle("Версия для ПК", Prefs.desktopMode) { Prefs.desktopMode = it; Prefs.save() }
-        Toggle("JavaScript", Prefs.javascript) { Prefs.javascript = it; Prefs.save() }
-        Text("Размер текста: ${Prefs.textZoom}%", color = MaterialTheme.colorScheme.onBackground)
-        Slider(
-            value = Prefs.textZoom.toFloat(),
-            onValueChange = { Prefs.textZoom = (it / 10).toInt() * 10 },
-            onValueChangeFinished = { Prefs.save() },
-            valueRange = 50f..200f,
-        )
+
+        SettingsCard("Главная") {
+            OutlinedTextField(
+                value = Prefs.home,
+                onValueChange = { Prefs.home = it; Prefs.save() },
+                placeholder = { Text("Пусто: стартовая страница Orbis") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("Ярлыки", fontSize = 13.sp, color = c.onSurface.copy(alpha = 0.6f))
+            Prefs.shortcuts.forEach { s ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, color = c.onSurface, fontSize = 15.sp)
+                        Text(hostOf(s.url), color = c.onSurface.copy(alpha = 0.5f), fontSize = 12.sp, maxLines = 1)
+                    }
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).clickable {
+                            Prefs.shortcuts = Prefs.shortcuts.filter { it != s }
+                            Prefs.save()
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { OrbisIcon("close", c.onSurface.copy(alpha = 0.7f), Modifier.size(16.dp)) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Pill("+ Добавить ярлык", false) { onAddShortcut() }
+        }
+
+        SettingsCard("Сайты") {
+            ToggleRow("Версия для ПК", Prefs.desktopMode) { Prefs.desktopMode = it; Prefs.save() }
+            ToggleRow("JavaScript", Prefs.javascript) { Prefs.javascript = it; Prefs.save() }
+            Spacer(Modifier.height(6.dp))
+            Text("Размер текста: ${Prefs.textZoom}%", color = c.onSurface, fontSize = 15.sp)
+            Slider(
+                value = Prefs.textZoom.toFloat(),
+                onValueChange = { Prefs.textZoom = (it / 10).toInt() * 10 },
+                onValueChangeFinished = { Prefs.save() },
+                valueRange = 50f..200f,
+            )
+        }
     }
 }
 
 @Composable
-private fun Section(title: String) {
-    Text(
-        title, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
-    )
+private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(top = 14.dp)
+            .clip(RoundedCornerShape(24.dp)).background(c.surface).padding(16.dp),
+    ) {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.primary)
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
 }
 
 @Composable
-private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = MaterialTheme.colorScheme.onBackground)
+private fun OChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.clip(shape)
+            .background(if (selected) c.primary.copy(alpha = 0.25f) else c.onSurface.copy(alpha = 0.07f))
+            .border(1.dp, if (selected) c.primary else Color.Transparent, shape)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    ) { Text(label, fontSize = 13.sp, color = c.onSurface) }
+}
+
+@Composable
+private fun ToggleRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
         Switch(checked = value, onCheckedChange = onChange)
     }
+}
+
+@Composable
+fun AddShortcutDialog(onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новый ярлык") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название") }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Адрес сайта") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (url.isNotBlank()) {
+                    val u = toUrl(url)
+                    val n = if (name.isBlank()) hostOf(u) else name.trim()
+                    Prefs.shortcuts = Prefs.shortcuts + Shortcut(n, u)
+                    Prefs.save()
+                }
+                onDismiss()
+            }) { Text("Добавить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
