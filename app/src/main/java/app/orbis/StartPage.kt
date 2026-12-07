@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,10 +47,14 @@ fun StartPage(
     onOpen: (String) -> Unit,
     onSettings: () -> Unit,
     onAdd: () -> Unit,
+    incognito: Boolean,
+    onTitleTap: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
     val accent = c.primary
     var query by remember { mutableStateOf("") }
+    val taps = remember { mutableListOf<Long>() }
+    val tapSource = remember { MutableInteractionSource() }
 
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
@@ -60,6 +65,11 @@ fun StartPage(
             drawCircle(accent.copy(alpha = 0.16f), w * 0.32f, Offset(w, h))
             drawCircle(accent.copy(alpha = 0.30f), w * 0.52f, Offset(w + w * 0.04f, h + w * 0.04f), style = Stroke(width = 2.dp.toPx()))
         }
+
+        Text(
+            "Orbis " + APP_VERSION, fontSize = 11.sp, color = c.onBackground.copy(alpha = 0.4f),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 8.dp),
+        )
 
         Box(
             Modifier.align(Alignment.TopEnd).padding(16.dp).size(48.dp)
@@ -75,7 +85,22 @@ fun StartPage(
         ) {
             OrbisLogo(Modifier.size(120.dp), accent)
             Spacer(Modifier.height(6.dp))
-            Text("Orbis", fontSize = 44.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+            Text(
+                "Orbis", fontSize = 44.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground,
+                modifier = Modifier.clickable(interactionSource = tapSource, indication = null) {
+                    val t = System.currentTimeMillis()
+                    taps.removeAll { t - it > 4000L }
+                    taps.add(t)
+                    if (taps.size >= 10) { taps.clear(); onTitleTap() }
+                },
+            )
+            if (incognito) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(20.dp)).background(accent.copy(alpha = 0.18f))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) { Text("Приватная вкладка: история и куки не сохраняются", fontSize = 12.sp, color = c.onBackground) }
+            }
             Spacer(Modifier.height(28.dp))
 
             val pill = RoundedCornerShape(30.dp)

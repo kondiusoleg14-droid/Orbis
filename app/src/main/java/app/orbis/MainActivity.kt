@@ -1,7 +1,11 @@
 package app.orbis
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -42,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,11 +67,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
+        History.init(this)
         val start = intent?.data?.toString()
         setContent { OrbisApp(start) }
     }
@@ -101,23 +110,26 @@ fun OrbisTheme(content: @Composable () -> Unit) {
 fun OrbisApp(startUrl: String?) {
     OrbisTheme {
         val ctx = LocalContext.current
-        val defaultUa = remember { WebSettings.getDefaultUserAgent(ctx) }
+        val defaultUa = remember { chromeLikeUa(WebSettings.getDefaultUserAgent(ctx)) }
         val tabs = remember { mutableStateListOf(Tab(1, startUrl)) }
         var nextId by remember { mutableIntStateOf(2) }
         var cur by remember { mutableIntStateOf(0) }
-        var screen by remember { mutableStateOf("web") } // web | tabs | settings
+        var screen by remember { mutableStateOf("web") } // web | tabs | settings | history
         var menuOpen by remember { mutableStateOf(false) }
         var addDialog by remember { mutableStateOf(false) }
 
-        fun openTab(url: String?) {
-            tabs.add(Tab(nextId++, url))
+        fun openTab(url: String?, incognito: Boolean = false) {
+            tabs.add(Tab(nextId++, url, incognito))
             cur = tabs.lastIndex
             screen = "web"
         }
 
         fun closeTab(i: Int) {
-            tabs[i].webView?.destroy()
+            val closing = tabs[i]
+            closing.webView?.destroy()
+            closing.webView = null
             tabs.removeAt(i)
+            if (closing.incognito && tabs.none { it.incognito }) Incog.clear()
             if (tabs.isEmpty()) tabs.add(Tab(nextId++, null))
             if (i < cur) cur -= 1
             cur = cur.coerceIn(0, tabs.lastIndex)
@@ -127,6 +139,7 @@ fun OrbisApp(startUrl: String?) {
 
         BackHandler {
             when {
+                Fs.view != null -> Fs.exit()
                 menuOpen -> menuOpen = false
                 screen != "web" -> screen = "web"
                 !tab.isHome -> {
@@ -150,6 +163,11 @@ fun OrbisApp(startUrl: String?) {
                     "settings" -> SettingsScreen(
                         onDone = { screen = "web" },
                         onAddShortcut = { addDialog = true },
+                        onHistory = { screen = "history" },
+                    )
+                    "history" -> HistoryScreen(
+                        onDone = { screen = "web" },
+                        onOpen = { url -> navigate(tab, url); screen = "web" },
                     )
                     else -> BrowserScreen(
                         tab = tab, tabCount = tabs.size, defaultUa = defaultUa,
@@ -157,6 +175,26 @@ fun OrbisApp(startUrl: String?) {
                         onMenu = { menuOpen = true },
                         onSettings = { screen = "settings" },
                         onAdd = { addDialog = true },
+                        onTitleTap = {
+                            Prefs.cat = !Prefs.cat
+                            Prefs.save()
+                            Toast.makeText(ctx, if (Prefs.cat) "Бойкиссер включён" else "Бойкиссер спрятан", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+                if (Prefs.cat && screen == "web") {
+                    val host = if (tab.isHome) "" else hostOf(tab.url).lowercase()
+                    val buddyMode = when {
+                        host.contains("music.youtube") || host.contains("spotify") || host.contains("music.yandex") -> "music"
+                        host.contains("youtube.") || host.contains("youtu.be") || host.contains("twitch") ||
+                            host.contains("vimeo") || host.contains("rutube") -> "video"
+                        else -> "idle"
+                    }
+                    CatOverlay(
+                        mode = buddyMode,
+                        error = tab.error && !tab.isHome,
+                        compact = !tab.isHome,
+                        bottomPad = if (tab.isHome) 92 else if (Prefs.barBottom) 142 else 80,
                     )
                 }
                 if (menuOpen) {
@@ -164,11 +202,15 @@ fun OrbisApp(startUrl: String?) {
                         tab = tab, canClose = tabs.size > 1,
                         onClose = { menuOpen = false },
                         onNewTab = { openTab(null) },
+                        onIncognito = { openTab(null, true) },
+                        onHistory = { screen = "history" },
                         onCloseTab = { closeTab(cur) },
                         onSettings = { screen = "settings" },
                     )
                 }
                 if (addDialog) AddShortcutDialog(onDismiss = { addDialog = false })
+                val fv = Fs.view
+                if (fv != null) FullscreenHost(fv)
             }
         }
     }
@@ -178,6 +220,7 @@ fun OrbisApp(startUrl: String?) {
 fun BrowserScreen(
     tab: Tab, tabCount: Int, defaultUa: String,
     onTabs: () -> Unit, onMenu: () -> Unit, onSettings: () -> Unit, onAdd: () -> Unit,
+    onTitleTap: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         if (!tab.isHome && !Prefs.barBottom) AddressPill(tab)
@@ -188,6 +231,8 @@ fun BrowserScreen(
                     onOpen = { navigate(tab, it) },
                     onSettings = onSettings,
                     onAdd = onAdd,
+                    incognito = tab.incognito,
+                    onTitleTap = onTitleTap,
                 )
             } else {
                 key(tab.id) {
@@ -284,7 +329,8 @@ private fun NavButton(enabled: Boolean, onClick: () -> Unit, content: @Composabl
 @Composable
 fun MenuSheet(
     tab: Tab, canClose: Boolean,
-    onClose: () -> Unit, onNewTab: () -> Unit, onCloseTab: () -> Unit, onSettings: () -> Unit,
+    onClose: () -> Unit, onNewTab: () -> Unit, onIncognito: () -> Unit, onHistory: () -> Unit,
+    onCloseTab: () -> Unit, onSettings: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
     val scrimSource = remember { MutableInteractionSource() }
@@ -301,6 +347,8 @@ fun MenuSheet(
                 .padding(vertical = 12.dp),
         ) {
             MenuItem("Новая вкладка") { onClose(); onNewTab() }
+            MenuItem("Новая приватная вкладка") { onClose(); onIncognito() }
+            MenuItem("История") { onClose(); onHistory() }
             if (!tab.isHome) MenuItem("Обновить страницу") { onClose(); tab.webView?.reload() }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
@@ -365,7 +413,7 @@ fun TabsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (t.isHome) "Новая вкладка" else t.title, maxLines = 1, color = c.onSurface, fontSize = 15.sp)
+                        Text(if (t.isHome) (if (t.incognito) "Приватная вкладка" else "Новая вкладка") else (if (t.incognito) "🕶 " else "") + t.title, maxLines = 1, color = c.onSurface, fontSize = 15.sp)
                         Text(
                             if (t.isHome) "Стартовая страница" else hostOf(t.url),
                             maxLines = 1, fontSize = 12.sp, color = c.onSurface.copy(alpha = 0.55f),
@@ -391,8 +439,11 @@ private val ENGINES = listOf(
 private val THEMES = listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная", "amoled" to "AMOLED")
 
 @Composable
-fun SettingsScreen(onDone: () -> Unit, onAddShortcut: () -> Unit) {
+fun SettingsScreen(onDone: () -> Unit, onAddShortcut: () -> Unit, onHistory: () -> Unit) {
     val c = MaterialTheme.colorScheme
+    var showExtra by remember { mutableStateOf(false) }
+    val taps = remember { mutableListOf<Long>() }
+    val tapSource = remember { MutableInteractionSource() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -400,7 +451,15 @@ fun SettingsScreen(onDone: () -> Unit, onAddShortcut: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { OrbisIcon("back", c.onBackground, Modifier.size(24.dp)) }
             Spacer(Modifier.width(8.dp))
-            Text("Настройки", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+            Text(
+                "Настройки", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground,
+                modifier = Modifier.clickable(interactionSource = tapSource, indication = null) {
+                    val t = System.currentTimeMillis()
+                    taps.removeAll { t - it > 1500L }
+                    taps.add(t)
+                    if (taps.size >= 7) { taps.clear(); showExtra = !showExtra }
+                },
+            )
         }
 
         SettingsCard("Оформление") {
@@ -483,6 +542,111 @@ fun SettingsScreen(onDone: () -> Unit, onAddShortcut: () -> Unit) {
                 valueRange = 50f..200f,
             )
         }
+
+        SettingsCard("Совместимость") {
+            ToggleRow("Скрывать признак WebView (для входа в Google, применится после перезапуска)", Prefs.noWv) { Prefs.noWv = it; Prefs.save() }
+        }
+
+        if (showExtra) {
+            SettingsCard("Дополнительно") {
+                ToggleRow("Автоочистка истории при запретных сайтах и запросах", Prefs.privAuto) { Prefs.privAuto = it; Prefs.save() }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OChip("Всю историю", Prefs.privMode == "all") { Prefs.privMode = "all"; Prefs.save() }
+                    OChip("Только запись об этом", Prefs.privMode == "entry") { Prefs.privMode = "entry"; Prefs.save() }
+                }
+                Spacer(Modifier.height(10.dp))
+                var kw by remember { mutableStateOf(Prefs.privKw.joinToString(", ")) }
+                OutlinedTextField(
+                    value = kw,
+                    onValueChange = { kw = it; Prefs.privKw = Privacy.parseList(it); Prefs.save() },
+                    label = { Text("Слова в запросах") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                var dom by remember { mutableStateOf(Prefs.privDom.joinToString(", ")) }
+                OutlinedTextField(
+                    value = dom,
+                    onValueChange = { dom = it; Prefs.privDom = Privacy.parseList(it); Prefs.save() },
+                    label = { Text("Сайты (домены)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                ToggleRow("Бойкиссер", Prefs.cat) { Prefs.cat = it; Prefs.save() }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Открыть историю", false) { onHistory() }
+                    Pill("Очистить сейчас", false) { History.clear() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryScreen(onDone: () -> Unit, onOpen: (String) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    var q by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf(History.all()) }
+    val needle = q.trim().lowercase()
+    val shown = items.filter { needle.isEmpty() || it.title.lowercase().contains(needle) || it.url.lowercase().contains(needle) }.take(300)
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable { onDone() },
+                contentAlignment = Alignment.Center,
+            ) { OrbisIcon("back", c.onBackground, Modifier.size(24.dp)) }
+            Spacer(Modifier.width(8.dp))
+            Text("История", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground, modifier = Modifier.weight(1f))
+            Pill("Очистить", false) { History.clear(); items = emptyList() }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = q, onValueChange = { q = it },
+            label = { Text("Поиск по истории") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            if (shown.isEmpty()) Text("История пуста", color = c.onBackground.copy(alpha = 0.55f), modifier = Modifier.padding(16.dp))
+            shown.forEach { e ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable { onOpen(e.url) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(if (e.title.isBlank()) hostOf(e.url) else e.title, maxLines = 1, fontSize = 15.sp, color = c.onBackground)
+                    Text(hostOf(e.url), maxLines = 1, fontSize = 12.sp, color = c.onBackground.copy(alpha = 0.55f))
+                }
+            }
+        }
+    }
+}
+
+/** Полноэкранное видео: прячем системные панели, разворачиваем в альбомную ориентацию. */
+@Composable
+fun FullscreenHost(v: View) {
+    val ctx = LocalContext.current
+    DisposableEffect(v) {
+        val act = ctx as? Activity
+        val win = act?.window
+        val ctrl = if (win != null) WindowCompat.getInsetsController(win, win.decorView) else null
+        ctrl?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        ctrl?.hide(WindowInsetsCompat.Type.systemBars())
+        act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            ctrl?.show(WindowInsetsCompat.Type.systemBars())
+            act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = {
+                (v.parent as? ViewGroup)?.removeView(v)
+                v
+            },
+        )
     }
 }
 
