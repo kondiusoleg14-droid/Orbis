@@ -48,6 +48,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -68,8 +69,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.delay
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+
+/** Что сейчас играет на странице (YouTube, YouTube Music и др. сообщают это через Media Session). */
+private const val MEDIA_JS = "(function(){try{var m=navigator.mediaSession&&navigator.mediaSession.metadata;if(!m)return '';return JSON.stringify({t:m.title||'',a:m.artist||''});}catch(e){return ''}})()"
+
+/** Возвращает пару (исполнитель или канал, название). */
+private fun parseMedia(raw: String?): Pair<String, String> {
+    if (raw.isNullOrEmpty() || raw == "null") return Pair("", "")
+    return runCatching {
+        val inner = org.json.JSONTokener(raw).nextValue() as? String ?: return Pair("", "")
+        if (inner.isEmpty()) return Pair("", "")
+        val o = org.json.JSONObject(inner)
+        Pair(o.optString("a"), o.optString("t"))
+    }.getOrDefault(Pair("", ""))
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -137,6 +153,16 @@ fun OrbisApp(startUrl: String?) {
 
         val tab = tabs[cur.coerceIn(0, tabs.lastIndex)]
 
+        // что сейчас играет — для реплик Бойкиссера
+        var media by remember { mutableStateOf(Pair("", "")) }
+        LaunchedEffect(Prefs.cat, tab.id, tab.isHome, tab.incognito) {
+            media = Pair("", "")
+            while (Prefs.cat && !tab.isHome && !tab.incognito) {
+                tab.webView?.evaluateJavascript(MEDIA_JS) { raw -> media = parseMedia(raw) }
+                delay(4000)
+            }
+        }
+
         BackHandler {
             when {
                 Fs.view != null -> Fs.exit()
@@ -190,11 +216,17 @@ fun OrbisApp(startUrl: String?) {
                             host.contains("vimeo") || host.contains("rutube") -> "video"
                         else -> "idle"
                     }
+                    val tasteOk = !tab.isHome && !tab.incognito && Privacy.check(tab.url, tab.title) == null
+                    val mTitle = if (media.second.isBlank()) tab.title else media.second
+                    val taste = if (tasteOk) BuddyTaste.linesFor(media.first, mTitle) else null
+                    val tasteKey = if (taste != null) media.first + "|" + mTitle else ""
                     CatOverlay(
                         mode = buddyMode,
                         error = tab.error && !tab.isHome,
                         compact = !tab.isHome,
                         bottomPad = if (tab.isHome) 92 else if (Prefs.barBottom) 142 else 80,
+                        taste = taste,
+                        tasteKey = tasteKey,
                     )
                 }
                 if (menuOpen) {

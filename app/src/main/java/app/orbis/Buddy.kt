@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,7 +101,7 @@ private fun bkHourPool(): List<String> {
  * mode: "idle" | "video" | "music"; error: страница не загрузилась; compact: меньше размером поверх страниц.
  */
 @Composable
-fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int) {
+fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int, taste: List<String>?, tasteKey: String) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -122,6 +123,10 @@ fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int) {
     var hug by remember { mutableIntStateOf(0) }          // 0 — нет объятий, 1..9 — кадр
     var menu by remember { mutableStateOf(false) }
     var firstVpn by remember { mutableStateOf(true) }
+    val modeNow by rememberUpdatedState(mode)
+    val errorNow by rememberUpdatedState(error)
+    val tasteNow by rememberUpdatedState(taste)
+    var lastTasteAt by remember { mutableLongStateOf(0L) }
     val clicks = remember { mutableListOf<Long>() }
     val hearts = remember { mutableStateListOf<Pair<Long, Float>>() }
     val hugScale = remember { Animatable(0f) }
@@ -195,6 +200,16 @@ fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int) {
         }
     }
     LaunchedEffect(error) { if (error) speak(bkPick(bkSay("shy"))) }
+    // новая песня или канал из любимых — отдельная реплика (не чаще раза в 20 секунд)
+    LaunchedEffect(tasteKey) {
+        val t = taste ?: return@LaunchedEffect
+        if (tasteKey.isEmpty() || BuddySkins.active() != null) return@LaunchedEffect
+        val n = System.currentTimeMillis()
+        if (n - lastTasteAt < 20000L) return@LaunchedEffect
+        lastTasteAt = n
+        delay(1200)
+        speak(bkPick(t))
+    }
 
     // реплики по ситуации, в покое — «ты тут?»
     LaunchedEffect(Unit) {
@@ -209,9 +224,10 @@ fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int) {
                 val pool = when {
                     lying -> bkSay("lie")
                     idle > 120000L && Random.nextFloat() < 0.5f -> bkSay("bored")
-                    error -> bkSay("shy")
-                    mode == "video" -> if (Random.nextFloat() < 0.5f) bkSay("tea") else bkSay("idle")
-                    mode == "music" -> if (Random.nextFloat() < 0.5f) bkSay("music") else bkSay("idle")
+                    errorNow -> bkSay("shy")
+                    tasteNow != null && BuddySkins.active() == null && Random.nextFloat() < 0.45f -> tasteNow!!
+                    modeNow == "video" -> if (Random.nextFloat() < 0.5f) bkSay("tea") else bkSay("idle")
+                    modeNow == "music" -> if (Random.nextFloat() < 0.5f) bkSay("music") else bkSay("idle")
                     Random.nextFloat() < 0.3f -> bkHourPool()
                     else -> bkSay("idle")
                 }
