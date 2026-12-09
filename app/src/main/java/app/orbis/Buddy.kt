@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -350,7 +351,10 @@ fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int, t
             if (say.isNotEmpty() && now - sayAt < 3600L) {
                 Text(
                     say, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.TopStart).offset(x = (-110).dp, y = (-20).dp)
+                    // Пузырь не должен менять ширину контейнера, иначе кот «уезжает» к центру во время реплик.
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .wrapContentWidth(align = Alignment.End, unbounded = true)
+                        .offset(x = 0.dp, y = (-30).dp)
                         .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }

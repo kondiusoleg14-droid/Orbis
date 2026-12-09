@@ -17,7 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.net.URLEncoder
 
-const val APP_VERSION = "0.3.2"
+const val APP_VERSION = "0.3.3"
 
 private const val DESKTOP_UA =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -43,6 +43,11 @@ object Fs {
         view = null
         cb = null
     }
+}
+
+/** Просит страницу пересчитать размеры (YouTube иногда считает размер плеера до того, как окно приняло окончательный вид). */
+fun nudgeLayout(w: WebView) {
+    runCatching { w.evaluateJavascript("window.dispatchEvent(new Event('resize'))", null) }
 }
 
 /** User-Agent без признаков WebView: так Google чаще пускает на страницу входа. */
@@ -87,7 +92,7 @@ fun applyPrefs(w: WebView, defaultUa: String) {
     s.domStorageEnabled = true
     s.textZoom = Prefs.textZoom
     s.useWideViewPort = true
-    s.loadWithOverviewMode = true
+    s.loadWithOverviewMode = false
     s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
     val ua = if (Prefs.desktopMode) DESKTOP_UA else defaultUa
     if (s.userAgentString != ua) {
@@ -113,6 +118,8 @@ fun createWebView(ctx: Context, tab: Tab, defaultUa: String): WebView {
             tab.canForward = view.canGoForward()
         }
         override fun onPageFinished(view: WebView, url: String?) {
+            view.postDelayed({ nudgeLayout(view) }, 700)
+            view.postDelayed({ nudgeLayout(view) }, 2500)
             if (url != null) tab.url = url
             tab.title = view.title?.takeIf { it.isNotBlank() } ?: (url ?: tab.title)
             tab.canBack = view.canGoBack()
@@ -141,6 +148,7 @@ fun createWebView(ctx: Context, tab: Tab, defaultUa: String): WebView {
         override fun onHideCustomView() {
             Fs.view = null
             Fs.cb = null
+            w.postDelayed({ nudgeLayout(w) }, 350)
         }
     }
     tab.webView = w

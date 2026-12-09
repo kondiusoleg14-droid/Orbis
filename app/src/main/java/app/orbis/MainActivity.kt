@@ -10,9 +10,15 @@ import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -60,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -133,6 +140,7 @@ fun OrbisApp(startUrl: String?) {
         var screen by remember { mutableStateOf("web") } // web | tabs | settings | history
         var menuOpen by remember { mutableStateOf(false) }
         var addDialog by remember { mutableStateOf(false) }
+        var curtain by remember { mutableStateOf(false) }
 
         fun openTab(url: String?, incognito: Boolean = false) {
             tabs.add(Tab(nextId++, url, incognito))
@@ -166,6 +174,7 @@ fun OrbisApp(startUrl: String?) {
         BackHandler {
             when {
                 Fs.view != null -> Fs.exit()
+                curtain -> curtain = false
                 menuOpen -> menuOpen = false
                 screen != "web" -> screen = "web"
                 !tab.isHome -> {
@@ -201,6 +210,8 @@ fun OrbisApp(startUrl: String?) {
                         onMenu = { menuOpen = true },
                         onSettings = { screen = "settings" },
                         onAdd = { addDialog = true },
+                        curtain = curtain,
+                        onCurtain = { curtain = it },
                         onTitleTap = {
                             Prefs.cat = !Prefs.cat
                             Prefs.save()
@@ -208,7 +219,7 @@ fun OrbisApp(startUrl: String?) {
                         },
                     )
                 }
-                if (Prefs.cat && screen == "web") {
+                if (Prefs.cat && screen == "web" && Fs.view == null) {
                     val host = if (tab.isHome) "" else hostOf(tab.url).lowercase()
                     val buddyMode = when {
                         host.contains("music.youtube") || host.contains("spotify") || host.contains("music.yandex") -> "music"
@@ -224,7 +235,7 @@ fun OrbisApp(startUrl: String?) {
                         mode = buddyMode,
                         error = tab.error && !tab.isHome,
                         compact = !tab.isHome,
-                        bottomPad = if (tab.isHome) 92 else if (Prefs.barBottom) 142 else 80,
+                        bottomPad = 24,
                         taste = taste,
                         tasteKey = tasteKey,
                     )
@@ -242,7 +253,30 @@ fun OrbisApp(startUrl: String?) {
                 }
                 if (addDialog) AddShortcutDialog(onDismiss = { addDialog = false })
                 val fv = Fs.view
-                if (fv != null) FullscreenHost(fv)
+                if (fv != null) {
+                    FullscreenHost(fv)
+                    if (Prefs.cat) {
+                        val host = if (tab.isHome) "" else hostOf(tab.url).lowercase()
+                        val buddyMode = when {
+                            host.contains("music.youtube") || host.contains("spotify") || host.contains("music.yandex") -> "music"
+                            host.contains("youtube.") || host.contains("youtu.be") || host.contains("twitch") ||
+                                host.contains("vimeo") || host.contains("rutube") -> "video"
+                            else -> "idle"
+                        }
+                        val tasteOk = !tab.isHome && !tab.incognito && Privacy.check(tab.url, tab.title) == null
+                        val mTitle = if (media.second.isBlank()) tab.title else media.second
+                        val taste = if (tasteOk) BuddyTaste.linesFor(media.first, mTitle) else null
+                        val tasteKey = if (taste != null) media.first + "|" + mTitle else ""
+                        CatOverlay(
+                            mode = buddyMode,
+                            error = tab.error && !tab.isHome,
+                            compact = true,
+                            bottomPad = 28,
+                            taste = taste,
+                            tasteKey = tasteKey,
+                        )
+                    }
+                }
             }
         }
     }
@@ -253,51 +287,128 @@ fun BrowserScreen(
     tab: Tab, tabCount: Int, defaultUa: String,
     onTabs: () -> Unit, onMenu: () -> Unit, onSettings: () -> Unit, onAdd: () -> Unit,
     onTitleTap: () -> Unit,
+    curtain: Boolean, onCurtain: (Boolean) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        if (!tab.isHome && !Prefs.barBottom) AddressPill(tab)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (tab.isHome) {
-                StartPage(
-                    onSearch = { navigate(tab, it) },
-                    onOpen = { navigate(tab, it) },
-                    onSettings = onSettings,
-                    onAdd = onAdd,
-                    incognito = tab.incognito,
-                    onTitleTap = onTitleTap,
+    Box(Modifier.fillMaxSize()) {
+        if (tab.isHome) {
+            StartPage(
+                onSearch = { navigate(tab, it) },
+                onOpen = { navigate(tab, it) },
+                onSettings = onSettings,
+                onAdd = onAdd,
+                incognito = tab.incognito,
+                onTitleTap = onTitleTap,
+            )
+        } else {
+            key(tab.id) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { c ->
+                        val old = tab.webView
+                        (old?.parent as? ViewGroup)?.removeView(old)
+                        tab.webView ?: createWebView(c, tab, defaultUa)
+                    },
+                    update = { applyPrefs(it, defaultUa) },
                 )
-            } else {
-                key(tab.id) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { c ->
-                            val old = tab.webView
-                            (old?.parent as? ViewGroup)?.removeView(old)
-                            tab.webView ?: createWebView(c, tab, defaultUa)
-                        },
-                        update = { applyPrefs(it, defaultUa) },
-                    )
-                }
-                if (tab.progress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { tab.progress / 100f },
-                        modifier = Modifier.fillMaxWidth().height(3.dp),
-                    )
-                }
+            }
+            if (tab.progress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { tab.progress / 100f },
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp),
+                )
             }
         }
-        if (!tab.isHome && Prefs.barBottom) AddressPill(tab)
-        NavBar(tab, tabCount, onTabs, onMenu)
+
+        // Тонкая полоса у верхнего края: потяни вниз, чтобы достать шторку с адресом и кнопками.
+        if (!curtain) {
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(22.dp)
+                    .pointerInput(Unit) {
+                        var total = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { total = 0f },
+                            onDragEnd = { total = 0f },
+                            onDragCancel = { total = 0f },
+                        ) { change, dy ->
+                            total += dy
+                            change.consume()
+                            if (total > 24f) { total = 0f; onCurtain(true) }
+                        }
+                    },
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(
+                    Modifier.padding(top = 5.dp).size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.28f)),
+                )
+            }
+        }
+
+        if (curtain) {
+            // Нажатие вне шторки закрывает её.
+            Box(
+                Modifier.fillMaxSize().clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onCurtain(false) },
+            )
+        }
+        AnimatedVisibility(
+            visible = curtain,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+        ) {
+            Curtain(
+                tab, tabCount,
+                onTabs = { onCurtain(false); onTabs() },
+                onMenu = { onCurtain(false); onMenu() },
+                onClose = { onCurtain(false) },
+            )
+        }
+    }
+}
+
+/** Шторка сверху: адрес и кнопки (назад, вперёд, домой, вкладки, меню). Закрывается свайпом вверх. */
+@Composable
+fun Curtain(tab: Tab, tabCount: Int, onTabs: () -> Unit, onMenu: () -> Unit, onClose: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(c.surface)
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { total = 0f },
+                    onDragCancel = { total = 0f },
+                ) { change, dy ->
+                    total += dy
+                    change.consume()
+                    if (total < -30f) { total = 0f; onClose() }
+                }
+            }
+            .padding(top = 8.dp),
+    ) {
+        if (!tab.isHome) AddressPill(tab, onClose)
+        NavBar(tab, tabCount, onTabs, onMenu, onClose)
+        Box(
+            Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp, bottom = 8.dp)
+                .size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp))
+                .background(c.onSurface.copy(alpha = 0.28f)),
+        )
     }
 }
 
 @Composable
-fun AddressPill(tab: Tab) {
+fun AddressPill(tab: Tab, onGo: () -> Unit) {
     val c = MaterialTheme.colorScheme
     var text by remember(tab.id, tab.url) { mutableStateOf(tab.url) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(26.dp)).background(c.surface)
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(26.dp)).background(c.onSurface.copy(alpha = 0.08f))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -310,34 +421,33 @@ fun AddressPill(tab: Tab) {
             textStyle = TextStyle(color = c.onSurface, fontSize = 15.sp),
             cursorBrush = SolidColor(c.primary),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { navigate(tab, text) }),
+            keyboardActions = KeyboardActions(onGo = { navigate(tab, text); onGo() }),
             modifier = Modifier.weight(1f),
         )
     }
 }
 
 @Composable
-fun NavBar(tab: Tab, tabCount: Int, onTabs: () -> Unit, onMenu: () -> Unit) {
+fun NavBar(tab: Tab, tabCount: Int, onTabs: () -> Unit, onMenu: () -> Unit, onAction: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val canBack = !tab.isHome
     val canForward = if (tab.isHome) tab.webView != null else tab.canForward
     Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(c.surface)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NavButton(canBack, {
             if (tab.webView?.canGoBack() == true) tab.webView?.goBack() else tab.isHome = true
+            onAction()
         }) { OrbisIcon("back", if (canBack) c.onSurface else c.onSurface.copy(alpha = 0.3f), Modifier.size(26.dp)) }
 
         NavButton(canForward, {
             if (tab.isHome) tab.isHome = false else tab.webView?.goForward()
+            onAction()
         }) { OrbisIcon("forward", if (canForward) c.onSurface else c.onSurface.copy(alpha = 0.3f), Modifier.size(26.dp)) }
 
-        NavButton(true, { goHome(tab) }) { OrbisIcon("home", c.onSurface, Modifier.size(26.dp)) }
+        NavButton(true, { goHome(tab); onAction() }) { OrbisIcon("home", c.onSurface, Modifier.size(26.dp)) }
 
         NavButton(true, onTabs) {
             Box(
@@ -514,7 +624,6 @@ fun SettingsScreen(onDone: () -> Unit, onAddShortcut: () -> Unit, onHistory: () 
                 }
             }
             Spacer(Modifier.height(10.dp))
-            ToggleRow("Адресная строка внизу", Prefs.barBottom) { Prefs.barBottom = it; Prefs.save() }
         }
 
         SettingsCard("Поиск") {
