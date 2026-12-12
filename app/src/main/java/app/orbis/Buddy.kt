@@ -102,7 +102,7 @@ private fun bkHourPool(): List<String> {
  * mode: "idle" | "video" | "music"; error: страница не загрузилась; compact: меньше размером поверх страниц.
  */
 @Composable
-fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int, taste: List<String>?, tasteKey: String) {
+fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int, taste: List<String>?, tasteKey: String, vpnOn: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -201,6 +201,11 @@ fun CatOverlay(mode: String, error: Boolean, compact: Boolean, bottomPad: Int, t
         }
     }
     LaunchedEffect(error) { if (error) speak(bkPick(bkSay("shy"))) }
+    var firstVpnOn by remember { mutableStateOf(true) }
+    LaunchedEffect(vpnOn) {
+        if (firstVpnOn) { firstVpnOn = false; return@LaunchedEffect }
+        speak(bkPick(bkSay(if (vpnOn) "vpnOn" else "vpnOff")))
+    }
     // новая песня или канал из любимых — отдельная реплика (не чаще раза в 20 секунд)
     LaunchedEffect(tasteKey) {
         val t = taste ?: return@LaunchedEffect

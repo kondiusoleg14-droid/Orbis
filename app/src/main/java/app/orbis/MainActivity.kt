@@ -161,6 +161,18 @@ fun OrbisApp(startUrl: String?) {
 
         val tab = tabs[cur.coerceIn(0, tabs.lastIndex)]
 
+        // включён ли VPN на телефоне (для значка щита и реакции Бойкиссера)
+        LaunchedEffect(Unit) {
+            while (true) {
+                val v = HubLink.vpnActive(ctx)
+                if (v != VpnUi.on) { VpnUi.on = v; VpnUi.pending = false }
+                delay(1500)
+            }
+        }
+        LaunchedEffect(VpnUi.pending) {
+            if (VpnUi.pending) { delay(7000); VpnUi.pending = false }
+        }
+
         // что сейчас играет — для реплик Бойкиссера
         var media by remember { mutableStateOf(Pair("", "")) }
         LaunchedEffect(Prefs.cat, tab.id, tab.isHome, tab.incognito) {
@@ -238,6 +250,7 @@ fun OrbisApp(startUrl: String?) {
                         bottomPad = 24,
                         taste = taste,
                         tasteKey = tasteKey,
+                        vpnOn = VpnUi.on,
                     )
                 }
                 if (menuOpen) {
@@ -430,6 +443,7 @@ fun AddressPill(tab: Tab, onGo: () -> Unit) {
 @Composable
 fun NavBar(tab: Tab, tabCount: Int, onTabs: () -> Unit, onMenu: () -> Unit, onAction: () -> Unit) {
     val c = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
     val canBack = !tab.isHome
     val canForward = if (tab.isHome) tab.webView != null else tab.canForward
     Row(
@@ -448,6 +462,18 @@ fun NavBar(tab: Tab, tabCount: Int, onTabs: () -> Unit, onMenu: () -> Unit, onAc
         }) { OrbisIcon("forward", if (canForward) c.onSurface else c.onSurface.copy(alpha = 0.3f), Modifier.size(26.dp)) }
 
         NavButton(true, { goHome(tab); onAction() }) { OrbisIcon("home", c.onSurface, Modifier.size(26.dp)) }
+
+        NavButton(true, { VpnUi.tap(ctx); onAction() }) {
+            OrbisIcon(
+                if (VpnUi.on) "shield_on" else "shield",
+                when {
+                    VpnUi.pending -> Color(0xFFFFC107)
+                    VpnUi.on -> Color(0xFF2EE59D)
+                    else -> c.onSurface
+                },
+                Modifier.size(26.dp),
+            )
+        }
 
         NavButton(true, onTabs) {
             Box(
@@ -475,6 +501,7 @@ fun MenuSheet(
     onCloseTab: () -> Unit, onSettings: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
     val scrimSource = remember { MutableInteractionSource() }
     val panelSource = remember { MutableInteractionSource() }
     Box(
@@ -491,6 +518,7 @@ fun MenuSheet(
             MenuItem("Новая вкладка") { onClose(); onNewTab() }
             MenuItem("Новая приватная вкладка") { onClose(); onIncognito() }
             MenuItem("История") { onClose(); onHistory() }
+            MenuItem("Открыть VPN Hub") { onClose(); HubLink.open(ctx) }
             if (!tab.isHome) MenuItem("Обновить страницу") { onClose(); tab.webView?.reload() }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),

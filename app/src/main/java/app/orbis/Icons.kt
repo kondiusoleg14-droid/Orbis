@@ -60,6 +60,20 @@ fun OrbisIcon(kind: String, color: Color, modifier: Modifier = Modifier.size(24.
                 val p = Path().apply { moveTo(w * 0.58f, h * 0.22f); lineTo(w * 0.86f, h * 0.5f); lineTo(w * 0.58f, h * 0.78f) }
                 drawPath(p, color, style = st)
             }
+            "shield", "shield_on" -> {
+                val u = w / 24f
+                val p = Path().apply {
+                    moveTo(12f * u, 3f * u); lineTo(19f * u, 6f * u); lineTo(19f * u, 11f * u)
+                    cubicTo(19f * u, 16f * u, 16f * u, 19.5f * u, 12f * u, 21f * u)
+                    cubicTo(8f * u, 19.5f * u, 5f * u, 16f * u, 5f * u, 11f * u)
+                    lineTo(5f * u, 6f * u); close()
+                }
+                drawPath(p, color, style = st)
+                if (kind == "shield_on") {
+                    val ch = Path().apply { moveTo(9f * u, 12f * u); lineTo(11f * u, 14f * u); lineTo(15f * u, 10f * u) }
+                    drawPath(ch, color, style = st)
+                }
+            }
             "plus" -> {
                 drawLine(color, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.82f), strokeWidth = sw, cap = StrokeCap.Round)
                 drawLine(color, Offset(w * 0.18f, h * 0.5f), Offset(w * 0.82f, h * 0.5f), strokeWidth = sw, cap = StrokeCap.Round)

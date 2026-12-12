@@ -31,12 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -53,6 +55,7 @@ fun StartPage(
     val c = MaterialTheme.colorScheme
     val accent = c.primary
     var query by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
     val taps = remember { mutableListOf<Long>() }
     val tapSource = remember { MutableInteractionSource() }
 
@@ -70,6 +73,23 @@ fun StartPage(
             "Orbis " + APP_VERSION, fontSize = 11.sp, color = c.onBackground.copy(alpha = 0.4f),
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 8.dp),
         )
+
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(end = 72.dp, top = 16.dp).size(48.dp)
+                .clip(RoundedCornerShape(16.dp)).background(c.surface)
+                .clickable { VpnUi.tap(ctx) },
+            contentAlignment = Alignment.Center,
+        ) {
+            OrbisIcon(
+                if (VpnUi.on) "shield_on" else "shield",
+                when {
+                    VpnUi.pending -> Color(0xFFFFC107)
+                    VpnUi.on -> Color(0xFF2EE59D)
+                    else -> c.onSurface
+                },
+                Modifier.size(24.dp),
+            )
+        }
 
         Box(
             Modifier.align(Alignment.TopEnd).padding(16.dp).size(48.dp)
